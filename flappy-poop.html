@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Flappy Poop Bird</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #222;
+      color: #fff;
+      font-family: Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      min-height: 100vh;
+      padding-top: 20px;
+    }
+
+    h1 {
+      margin-bottom: 5px;
+      font-size: 24px;
+    }
+
+    .info {
+      margin-bottom: 10px;
+      font-size: 14px;
+      text-align: center;
+      opacity: 0.8;
+    }
+
+    #gameCanvas {
+      border: 2px solid #444;
+      background: linear-gradient(#70c5ce, #d9f7ff);
+      display: block;
+    }
+
+    .btn {
+      margin-top: 10px;
+      padding: 6px 12px;
+      border: none;
+      border-radius: 4px;
+      font-size: 14px;
+      cursor: pointer;
+      background: #ffcc00;
+      color: #222;
+      font-weight: bold;
+    }
+
+    .btn:hover {
+      filter: brightness(1.1);
+    }
+  </style>
+</head>
+<body>
+  <h1>Hagra Yash Game</h1>
+  <div class="info">
+    Press <b>SPACE</b> or click/tap to jump.<br />by RJ King
+  </div>
+
+  <canvas id="gameCanvas" width="400" height="600"></canvas>
+  <button class="btn" id="restartBtn">Restart</button>
+
+  <script>
+    // -------------------------------
+    // CONFIG: SET YOUR OWN ASSETS HERE
+    // -------------------------------
+    const ASSETS = {
+      // Put your bird image file in the same folder and change this name
+      birdImageSrc: "bird.png",           // e.g. "myBird.png" or leave as "bird.png"
+
+      // Optional poop image (if null, it will draw a brown circle)
+      poopImageSrc:"poop.png" ,                 // e.g. "poop.png" or null
+
+      // Sound files (set to null if you don't have them)
+      jumpSoundSrc: "jump.mp3",           // e.g. "jump.mp3" or null
+      hitSoundSrc:  "hit.mp3",            // e.g. "hit.mp3" or null
+      scoreSoundSrc:"score.wav"           // e.g. "score.mp3" or null
+    };
+
+    // -------------------------------
+    // BASIC SETUP
+    // -------------------------------
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+
+    // Bird properties
+    const bird = {
+      x: 80,
+      y: HEIGHT / 2,
+      width: 74,
+      height: 74,
+      vy: 0,
+      gravity: 0.45,
+      jumpStrength: -7
+    };
+
+    // Pipes
+    const pipes = [];
+    const pipeWidth = 60;
+    const pipeGap = 130;
+    const pipeSpeed = 2.5;
+    const pipeInterval = 1500; // ms
+
+    // Poop
+    const poops = [];
+    const poopRadius = 5;
+    const poopGravity = 0.35;
+    const poopHorizontalSpeed = -1.5;
+
+    // Game state
+    let lastTime = 0;
+    let pipeTimer = 0;
+    let score = 0;
+    let highScore = 0;
+    let gameOver = false;
+    let started = false;
+
+    // -------------------------------
+    // LOAD IMAGES AND SOUNDS
+    // -------------------------------
+    const birdImg = new Image();
+    birdImg.src = ASSETS.birdImageSrc;
+
+    const poopImg = ASSETS.poopImageSrc ? new Image() : null;
+    if (poopImg) {
+      poopImg.src = ASSETS.poopImageSrc;
+    }
+
+    // Helper to safely create Audio (won’t crash if file missing)
+    function createSound(src) {
+      if (!src) return null;
+      const audio = new Audio(src);
+      audio.preload = "auto";
+      return audio;
+    }
+
+    const jumpSound = createSound(ASSETS.jumpSoundSrc);
+    const hitSound = createSound(ASSETS.hitSoundSrc);
+    const scoreSound = createSound(ASSETS.scoreSoundSrc);
+
+    function playSound(sound) {
+  if (!sound) return;
+  sound.currentTime = 0;
+  sound.playbackRate = 1; // faster sound
+  sound.play();
+}
+
+    // -------------------------------
+    // INPUT HANDLING
+    // -------------------------------
+    function jump() {
+      if (!started) {
+        started = true;
+      }
+      if (gameOver) return;
+      bird.vy = bird.jumpStrength;
+      spawnPoop(); // 💩 on jump
+      playSound(jumpSound);
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "Space" || e.code === "ArrowUp") {
+        e.preventDefault();
+        jump();
+      }
+    });
+
+    // Mouse / touch
+    canvas.addEventListener("mousedown", jump);
+    canvas.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      jump();
+    });
+
+    document.getElementById("restartBtn").addEventListener("click", resetGame);
+
+    // -------------------------------
+    // GAME LOGIC
+    // -------------------------------
+    function resetGame() {
+      pipes.length = 0;
+      poops.length = 0;
+      bird.y = HEIGHT / 2;
+      bird.vy = 0;
+      score = 0;
+      gameOver = false;
+      started = false;
+      pipeTimer = 0;
+    }
+
+    function spawnPipe() {
+      const minTopHeight = 50;
+      const maxTopHeight = HEIGHT - pipeGap - 100;
+      const topHeight =
+        Math.floor(Math.random() * (maxTopHeight - minTopHeight)) + minTopHeight;
+
+      pipes.push({
+        x: WIDTH,
+        top: topHeight,
+        bottom: topHeight + pipeGap,
+        passed: false
+      });
+    }
+
+    function spawnPoop() {
+      poops.push({
+        x: bird.x,
+        y: bird.y + bird.height / 2,
+        vx: poopHorizontalSpeed,
+        vy: 0
+      });
+    }
+
+    function update(delta) {
+      if (!started || gameOver) return;
+
+      // Bird physics
+      bird.vy += bird.gravity;
+      bird.y += bird.vy;
+
+      // Keep bird in bounds
+      if (bird.y + bird.height >= HEIGHT) {
+        bird.y = HEIGHT - bird.height;
+        gameOverNow();
+      }
+      if (bird.y <= 0) {
+        bird.y = 0;
+        bird.vy = 0;
+      }
+
+      // Pipes
+      pipeTimer += delta;
+      if (pipeTimer > pipeInterval) {
+        spawnPipe();
+        pipeTimer = 0;
+      }
+
+      for (let i = pipes.length - 1; i >= 0; i--) {
+        const p = pipes[i];
+        p.x -= pipeSpeed;
+
+        // Score when bird passes pipe
+        if (!p.passed && p.x + pipeWidth < bird.x) {
+          p.passed = true;
+          score++;
+          if (score > highScore) highScore = score;
+          playSound(scoreSound);
+        }
+
+        // Remove off-screen pipes
+        if (p.x + pipeWidth < 0) {
+          pipes.splice(i, 1);
+        }
+
+        // Collision with pipes
+        if (isCollidingWithPipe(bird, p)) {
+          gameOverNow();
+        }
+      }
+
+      // Poops
+      for (let i = poops.length - 1; i >= 0; i--) {
+        const poop = poops[i];
+        poop.vy += poopGravity;
+        poop.y += poop.vy;
+        poop.x += poop.vx;
+
+        if (poop.y - poopRadius > HEIGHT || poop.x + poopRadius < 0) {
+          poops.splice(i, 1);
+        }
+      }
+    }
+
+    function gameOverNow() {
+      if (gameOver) return;
+      gameOver = true;
+      playSound(hitSound);
+    }
+
+    function isCollidingWithPipe(bird, pipe) {
+      // Bird rectangle
+      const bx1 = bird.x;
+      const by1 = bird.y;
+      const bx2 = bird.x + bird.width;
+      const by2 = bird.y + bird.height;
+
+      // Top pipe rectangle
+      const topX1 = pipe.x;
+      const topY1 = 0;
+      const topX2 = pipe.x + pipeWidth;
+      const topY2 = pipe.top;
+
+      // Bottom pipe rectangle
+      const botX1 = pipe.x;
+      const botY1 = pipe.bottom;
+      const botX2 = pipe.x + pipeWidth;
+      const botY2 = HEIGHT;
+
+      // Collision with top pipe
+      const collTop =
+        bx1 < topX2 &&
+        bx2 > topX1 &&
+        by1 < topY2 &&
+        by2 > topY1;
+
+      // Collision with bottom pipe
+      const collBottom =
+        bx1 < botX2 &&
+        bx2 > botX1 &&
+        by1 < botY2 &&
+        by2 > botY1;
+
+      return collTop || collBottom;
+    }
+
+    // -------------------------------
+    // DRAWING
+    // -------------------------------
+    function drawBackground() {
+      // Simple gradient already set as canvas background, but we can add ground
+      ctx.fillStyle = "#5ee270";
+      ctx.fillRect(0, HEIGHT - 60, WIDTH, 60);
+    }
+
+    function drawBird() {
+      if (birdImg.complete && birdImg.naturalWidth > 0) {
+        ctx.drawImage(birdImg, bird.x, bird.y, bird.width, bird.height);
+      } else {
+        // Fallback: yellow rectangle
+        ctx.fillStyle = "#ffeb3b";
+        ctx.fillRect(bird.x, bird.y, bird.width, bird.height);
+      }
+    }
+
+    function drawPipes() {
+      ctx.fillStyle = "#3cbc3c";
+      pipes.forEach((p) => {
+        // Top pipe
+        ctx.fillRect(p.x, 0, pipeWidth, p.top);
+        // Bottom pipe
+        ctx.fillRect(p.x, p.bottom, pipeWidth, HEIGHT - p.bottom);
+      });
+    }
+
+    function drawPoops() {
+      poops.forEach((poop) => {
+        if (poopImg && poopImg.complete && poopImg.naturalWidth > 0) {
+          ctx.drawImage(
+            poopImg,
+            poop.x - poopRadius * 2,
+            poop.y - poopRadius * 2,
+            poopRadius * 4,
+            poopRadius * 4
+          );
+        } else {
+          ctx.beginPath();
+          ctx.arc(poop.x, poop.y, poopRadius, 0, Math.PI * 2);
+          ctx.fillStyle = "#8b4513"; // brown
+          ctx.fill();
+        }
+      });
+    }
+
+    function drawHUD() {
+      ctx.fillStyle = "rgba(0,0,0,0.5)";
+      ctx.fillRect(0, 0, WIDTH, 40);
+
+      ctx.fillStyle = "#fff";
+      ctx.font = "16px Arial";
+      ctx.fillText("Score: " + score, 10, 25);
+      ctx.fillText("Best: " + highScore, WIDTH - 100, 25);
+
+      if (!started && !gameOver) {
+        ctx.font = "18px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("Press SPACE or click to start", WIDTH / 2, HEIGHT / 2);
+        ctx.textAlign = "left";
+      }
+
+      if (gameOver) {
+        ctx.font = "26px Arial";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(0,0,0,0.7)";
+        ctx.fillRect(WIDTH / 2 - 130, HEIGHT / 2 - 70, 260, 120);
+
+        ctx.fillStyle = "#ffcc00";
+        ctx.fillText("GAME OVER", WIDTH / 2, HEIGHT / 2 - 30);
+
+        ctx.fillStyle = "#fff";
+        ctx.font = "18px Arial";
+        ctx.fillText("Score: " + score, WIDTH / 2, HEIGHT / 2);
+        ctx.fillText("Best: " + highScore, WIDTH / 2, HEIGHT / 2 + 25);
+        ctx.font = "14px Arial";
+        ctx.fillText("Click 'Restart' to play again", WIDTH / 2, HEIGHT / 2 + 50);
+
+        ctx.textAlign = "left";
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, WIDTH, HEIGHT);
+      drawBackground();
+      drawPipes();
+      drawBird();
+      drawPoops();
+      drawHUD();
+    }
+
+    // -------------------------------
+    // MAIN LOOP
+    // -------------------------------
+    function loop(timestamp) {
+      const delta = timestamp - lastTime;
+      lastTime = timestamp;
+
+      update(delta);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
